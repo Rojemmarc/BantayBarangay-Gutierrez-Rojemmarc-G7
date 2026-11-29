@@ -116,6 +116,7 @@ All demo accounts belong to **Tisa, Cebu City** and use password **`DemoPass#202
 | Official | `official@demo.ph` | `DemoPass#2026x` |
 | Staff | `staff@demo.ph` | `DemoPass#2026x` |
 | LGU | `lgu@demo.ph` | `DemoPass#2026x` |
+| Admin | `admin@demo.ph` | `AdminPass#2026x` |
 
 ### 5. Run automated tests & CI
 
