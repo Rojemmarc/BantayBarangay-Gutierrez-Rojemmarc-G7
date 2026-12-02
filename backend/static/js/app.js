@@ -360,6 +360,100 @@
 
   /* 9. Leaflet maps (single-pin picker / detail view + Official multi-pin overview) */
   if (window.L) {
+    var createOfflineGridLayer = function () {
+      var OfflineGrid = L.GridLayer.extend({
+        createTile: function (coords) {
+          var tile = d.createElement('canvas');
+          var size = this.getTileSize();
+          tile.width = size.x;
+          tile.height = size.y;
+          var ctx = tile.getContext('2d');
+          var dark = isDarkMode();
+          ctx.fillStyle = dark ? '#162133' : '#f1f5f9';
+          ctx.fillRect(0, 0, size.x, size.y);
+          ctx.strokeStyle = dark ? 'rgba(148,163,184,0.18)' : 'rgba(30,58,95,0.12)';
+          ctx.lineWidth = 1;
+          for (var i = 0; i <= size.x; i += 64) {
+            ctx.beginPath();
+            ctx.moveTo(i + 0.5, 0);
+            ctx.lineTo(i + 0.5, size.y);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(0, i + 0.5);
+            ctx.lineTo(size.x, i + 0.5);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = dark ? 'rgba(244,168,37,0.22)' : 'rgba(30,58,95,0.22)';
+          ctx.strokeRect(0.5, 0.5, size.x - 1, size.y - 1);
+          ctx.fillStyle = dark ? 'rgba(203,213,225,0.55)' : 'rgba(30,58,95,0.48)';
+          ctx.font = '11px system-ui, sans-serif';
+          ctx.fillText('Offline grid · z' + coords.z, 10, 20);
+          return tile;
+        },
+      });
+      return new OfflineGrid({ attribution: 'Offline coordinate grid (BantayBarangay)' });
+    };
+
+    var attachResilientTiles = function (map, mapEl, statusEl, isPicker) {
+      var clearMapSkel = function () {
+        if (mapEl) mapEl.classList.remove('is-loading');
+      };
+      var offlineMsg = isPicker
+        ? 'External map tiles unavailable — offline coordinate grid active. Click the grid or enter latitude and longitude manually.'
+        : 'External map tiles unavailable — showing offline coordinate grid with pinned report locations.';
+
+      var activateOfflineGrid = function () {
+        clearMapSkel();
+        createOfflineGridLayer().addTo(map);
+        if (statusEl) statusEl.textContent = offlineMsg;
+      };
+
+      if (navigator.onLine === false) {
+        activateOfflineGrid();
+        return;
+      }
+
+      var providers = [
+        {
+          url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+        },
+        {
+          url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+        },
+      ];
+      var idx = 0;
+      var currentLayer = null;
+      var switchedToOffline = false;
+
+      var loadProvider = function (providerIndex) {
+        if (currentLayer) map.removeLayer(currentLayer);
+        var provider = providers[providerIndex];
+        var failed = false;
+        currentLayer = L.tileLayer(provider.url, {
+          attribution: provider.attribution,
+          maxZoom: 19,
+        }).addTo(map);
+        currentLayer.on('load', clearMapSkel);
+        currentLayer.on('tileerror', function () {
+          if (failed || switchedToOffline) return;
+          failed = true;
+          if (providerIndex + 1 < providers.length) {
+            idx = providerIndex + 1;
+            loadProvider(idx);
+          } else {
+            switchedToOffline = true;
+            map.removeLayer(currentLayer);
+            activateOfflineGrid();
+          }
+        });
+      };
+
+      loadProvider(idx);
+      setTimeout(clearMapSkel, 3500);
+    };
+
     d.querySelectorAll('[data-map]').forEach(function (el) {
       var lat = parseFloat(el.dataset.lat);
       var lng = parseFloat(el.dataset.lng);
@@ -381,16 +475,7 @@
 
       el.classList.add('is-loading');
       var map = L.map(el).setView([lat, lng], 15);
-      var tiles = L.tileLayer('https://tile.openstreetmap.de/{z}/{x}/{y}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
-        maxZoom: 19,
-      }).addTo(map);
-
-      var clearMapSkel = function () {
-        el.classList.remove('is-loading');
-      };
-      tiles.on('load', clearMapSkel);
-      setTimeout(clearMapSkel, 3500);
+      attachResilientTiles(map, el, status, pick);
 
       var marker = null;
       var putPin = function (ll) {
@@ -399,10 +484,6 @@
       };
       if (has) putPin([lat, lng]);
 
-      tiles.on('tileerror', function () {
-        clearMapSkel();
-        if (status) status.textContent = 'Map tiles could not be loaded. Enter the latitude and longitude manually below.';
-      });
       requestAnimationFrame(function () {
         map.invalidateSize();
       });
@@ -473,11 +554,9 @@
         points = JSON.parse(dataEl.textContent || '[]');
       } catch (e) {}
       if (points.length) {
+        overviewEl.classList.add('is-loading');
         var overviewMap = L.map(overviewEl).setView([points[0].lat, points[0].lng], 14);
-        L.tileLayer('https://tile.openstreetmap.de/{z}/{x}/{y}.png', {
-          attribution: '&copy; OpenStreetMap contributors',
-          maxZoom: 19,
-        }).addTo(overviewMap);
+        attachResilientTiles(overviewMap, overviewEl, $('#overviewMapStatus'), false);
         var bounds = [];
         points.forEach(function (pt) {
           var color = pt.is_emergency ? '#DC2626' : '#1E3A5F';

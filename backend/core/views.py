@@ -1,4 +1,4 @@
-import mimetypes
+import logging,mimetypes,smtplib
 from django.contrib.auth import authenticate,login,logout
 from django.contrib.auth.forms import PasswordResetForm
 from django.core.cache import cache
@@ -91,12 +91,15 @@ def login_view(r):
 def logout_view(r): logout(r); return Response(status=204)
 @api_view(['GET'])
 def me(r): return Response(user_out(r.user))
+logger=logging.getLogger(__name__)
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @authed
 def password_reset(r):
-    f=PasswordResetForm({'email':str(r.data.get('email',''))})
-    if f.is_valid(): f.save(request=r._request,use_https=not r._request.META.get('HTTP_HOST','').startswith('localhost'))
+    f=PasswordResetForm({'email':str(r.data.get('email','')).strip()})
+    if f.is_valid():
+        try: f.save(request=r._request,use_https=r._request.is_secure())
+        except (OSError,smtplib.SMTPException): logger.exception('API password reset email delivery failed.')
     return Response({'detail':'If an account exists, a reset link has been sent.'})  # no enumeration
 
 @api_view(['GET'])
