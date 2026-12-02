@@ -1,9 +1,12 @@
 POLICY="default-src 'self'; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://tile.openstreetmap.de; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+PERMISSIONS_POLICY="camera=(), microphone=(), payment=(), geolocation=(self)"
 class CSPMiddleware:
     def __init__(self,get): self.get=get
     def __call__(self,request):
         r=self.get(request)
-        if not request.path.startswith('/django-admin'): r.headers.setdefault('Content-Security-Policy',POLICY)
+        if not request.path.startswith('/django-admin'):
+            r.headers.setdefault('Content-Security-Policy',POLICY)
+            r.headers.setdefault('Permissions-Policy',PERMISSIONS_POLICY)
         return r
 class PrivateNoCacheMiddleware:
     def __init__(self,get): self.get=get
