@@ -42,7 +42,7 @@ def validate_uploaded_photos(uploaded_files, existing_count=0, remove_count=0, m
                 img.verify()
                 fmt = (img.format or '').upper()
             f.seek(0)
-        except (UnidentifiedImageError, OSError, ValueError):
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
             raise forms.ValidationError('Photos must be valid JPG or PNG images.')
         if fmt not in ALLOWED_IMAGE_FORMATS:
             raise forms.ValidationError('Photos must be JPG or PNG, up to 5 MB each.')

@@ -119,6 +119,7 @@ def scope(u): return scope_reports(u)
 def reports_for(u): return reports_for_user(u)
 
 class ReportViewSet(ViewSet):
+    lookup_value_regex=r'\d+'
     parser_classes=[MultiPartParser,FormParser,JSONParser]
     def list(s,r):
         q=reports_for(r.user);p=r.query_params
@@ -160,7 +161,12 @@ class ReportViewSet(ViewSet):
         u=r.user
         with transaction.atomic():
             rep=get_object_or_404(reports_for(u).select_for_update(of=('self',)),pk=pk)  # row lock: no double transitions
-            dept=get_object_or_404(Department,pk=r.data['department'],barangay=rep.barangay) if r.data.get('department') else None
+            dept_raw=r.data.get('department')
+            if dept_raw not in (None,''):
+                if not str(dept_raw).isdigit(): raise ValidationError('Select a valid department.')
+                dept=get_object_or_404(Department,pk=int(dept_raw),barangay=rep.barangay)
+            else:
+                dept=None
             assignee=None
             if u.can_manage_reports and r.data.get('status')=='Assigned':
                 assignee_id=str(r.data.get('assigned_to',''))

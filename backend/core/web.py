@@ -159,25 +159,29 @@ def login_view(request):
     err = ''
     if request.method == 'POST':
         email = request.POST.get('email', '').strip().lower()
-        ip = client_ip(request)
-        email_key = f'lock:{email}'
-        ip_key = f'lock_ip:{ip}'
-        if is_rate_limited(email_key, 5) or is_rate_limited(ip_key, 20):
-            err = 'Too many attempts. Try again in 5 minutes.'
+        password = request.POST.get('password', '')
+        if not email or not password:
+            err = 'Please enter both your email and password.'
         else:
-            user = authenticate(request, username=email, password=request.POST.get('password', ''))
-            if user:
-                reset_rate_limit(email_key)
-                login(request, user)
-                next_url = request.POST.get('next', '')
-                if next_url and url_has_allowed_host_and_scheme(
-                    next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
-                ):
-                    return redirect(next_url)
-                return redirect('index')
-            bump_rate_limit(email_key, 300)
-            bump_rate_limit(ip_key, 300)
-            err = 'Incorrect email or password.'
+            ip = client_ip(request)
+            email_key = f'lock:{email}'
+            ip_key = f'lock_ip:{ip}'
+            if is_rate_limited(email_key, 5) or is_rate_limited(ip_key, 20):
+                err = 'Too many attempts. Try again in 5 minutes.'
+            else:
+                user = authenticate(request, username=email, password=password)
+                if user:
+                    reset_rate_limit(email_key)
+                    login(request, user)
+                    next_url = request.POST.get('next', '')
+                    if next_url and url_has_allowed_host_and_scheme(
+                        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+                    ):
+                        return redirect(next_url)
+                    return redirect('index')
+                bump_rate_limit(email_key, 300)
+                bump_rate_limit(ip_key, 300)
+                err = 'Incorrect email or password.'
     return render(request, 'auth/login.html', {'error': err, 'next': request.GET.get('next', ''), 'email_val': request.POST.get('email', '')})
 
 
@@ -198,20 +202,26 @@ def register_view(request):
             form = RegisterForm(request.POST)
             if form.is_valid():
                 d = form.cleaned_data
-                User.objects.create_user(
-                    d['email'],
-                    d['password'],
-                    full_name=d['full_name'],
-                    barangay=d['barangay'],
-                    contact_number=d.get('contact_number', ''),
-                    role='Resident',
-                    consent_at=timezone.now(),
-                )  # BR-04
-                bump_rate_limit(ip_key, 600)
-                messages.success(request, 'Account created. Please log in.')
-                return redirect('login')
-            errs = flat(form.errors)
-            fe = field_error_map(form)
+                try:
+                    User.objects.create_user(
+                        d['email'],
+                        d['password'],
+                        full_name=d['full_name'],
+                        barangay=d['barangay'],
+                        contact_number=d.get('contact_number', ''),
+                        role='Resident',
+                        consent_at=timezone.now(),
+                    )  # BR-04
+                except IntegrityError:
+                    errs = ['Email: This email is already registered.']
+                    fe = {'email': ['This email is already registered.']}
+                else:
+                    bump_rate_limit(ip_key, 600)
+                    messages.success(request, 'Account created. Please log in.')
+                    return redirect('login')
+            else:
+                errs = flat(form.errors)
+                fe = field_error_map(form)
     return render(
         request,
         'auth/register.html',
@@ -227,11 +237,17 @@ def profile(request):
     if request.method == 'POST':
         form = ProfileForm(request.POST, instance=user)
         if form.is_valid():
-            form.save()
-            messages.success(request, 'Profile updated.')
-            return redirect('profile')
-        errs = flat(form.errors)
-        fe = field_error_map(form)
+            try:
+                form.save()
+            except IntegrityError:
+                errs = ['Email: This email is already registered.']
+                fe = {'email': ['This email is already registered.']}
+            else:
+                messages.success(request, 'Profile updated.')
+                return redirect('profile')
+        else:
+            errs = flat(form.errors)
+            fe = field_error_map(form)
     values = (
         request.POST
         if request.method == 'POST'
