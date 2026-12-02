@@ -16,7 +16,7 @@ for _env_path in (BASE_DIR / '.env', BASE_DIR.parent / '.env'):
 
 env = os.environ.get
 
-DEBUG = env('DEBUG', '0') == '1'
+DEBUG = env('DEBUG', '0').strip().lower() in ('1', 'true', 'yes', 'on')
 SECRET_KEY = env('SECRET_KEY')
 if not SECRET_KEY:
     if not DEBUG:
@@ -178,10 +178,15 @@ MEDIA_ROOT = Path(env('MEDIA_ROOT', str(BASE_DIR / 'media')))
 DATA_UPLOAD_MAX_MEMORY_SIZE = 16 * 1024 * 1024
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend' if env('EMAIL_HOST') else 'django.core.mail.backends.console.EmailBackend'
+EMAIL_BACKEND = env(
+    'EMAIL_BACKEND',
+    'django.core.mail.backends.smtp.EmailBackend' if env('EMAIL_HOST') else 'django.core.mail.backends.console.EmailBackend',
+)
 EMAIL_HOST = env('EMAIL_HOST', '')
 EMAIL_PORT = int(env('EMAIL_PORT', '587'))
-EMAIL_USE_TLS = True
+EMAIL_USE_SSL = env('EMAIL_USE_SSL', '0').strip().lower() in ('1', 'true', 'yes', 'on')
+EMAIL_USE_TLS = False if EMAIL_USE_SSL else env('EMAIL_USE_TLS', '1').strip().lower() in ('1', 'true', 'yes', 'on')
+EMAIL_TIMEOUT = int(env('EMAIL_TIMEOUT', '10'))
 EMAIL_HOST_USER = env('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD', '')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'BantayBarangay <no-reply@localhost>')

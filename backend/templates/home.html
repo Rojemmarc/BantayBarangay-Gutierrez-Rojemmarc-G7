@@ -36,7 +36,8 @@
 <details class="c filter-panel" style="margin-top:0">
   <summary>Barangay active incident map ({{ map_points_count }} active)</summary>
   <div class="map" style="margin-top:.75rem" data-overview-map role="region" aria-label="Active barangay reports map"></div>
-  <script id="mapPointsData" type="application/json">{{ map_points_json|safe }}</script>
+  <p class="mu" id="overviewMapStatus" role="status" style="margin:.45rem 0 0"></p>
+  {{ map_points|json_script:"mapPointsData" }}
 </details>
 {% endif %}
 {% endif %}

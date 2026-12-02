@@ -1,8 +1,9 @@
 """Server-rendered pages for BantayBarangay. Domain rules live in models.py, forms.py, and services.py."""
 import csv
 import datetime
-import json
+import logging
 import mimetypes
+import smtplib
 from functools import wraps
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
@@ -10,10 +11,11 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import PasswordChangeForm, PasswordResetForm
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Case, Count, IntegerField, Q, When
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -58,6 +60,7 @@ from .services import (
 )
 
 ACTIVE = ACTIVE_STATUSES
+logger = logging.getLogger(__name__)
 
 
 def flat(err, key=None, out=None):
@@ -155,25 +158,29 @@ def login_view(request):
     err = ''
     if request.method == 'POST':
         email = request.POST.get('email', '').strip().lower()
-        ip = client_ip(request)
-        email_key = f'lock:{email}'
-        ip_key = f'lock_ip:{ip}'
-        if is_rate_limited(email_key, 5) or is_rate_limited(ip_key, 20):
-            err = 'Too many attempts. Try again in 5 minutes.'
+        password = request.POST.get('password', '')
+        if not email or not password:
+            err = 'Please enter both your email and password.'
         else:
-            user = authenticate(request, username=email, password=request.POST.get('password', ''))
-            if user:
-                reset_rate_limit(email_key)
-                login(request, user)
-                next_url = request.POST.get('next', '')
-                if next_url and url_has_allowed_host_and_scheme(
-                    next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
-                ):
-                    return redirect(next_url)
-                return redirect('index')
-            bump_rate_limit(email_key, 300)
-            bump_rate_limit(ip_key, 300)
-            err = 'Incorrect email or password.'
+            ip = client_ip(request)
+            email_key = f'lock:{email}'
+            ip_key = f'lock_ip:{ip}'
+            if is_rate_limited(email_key, 5) or is_rate_limited(ip_key, 20):
+                err = 'Too many attempts. Try again in 5 minutes.'
+            else:
+                user = authenticate(request, username=email, password=password)
+                if user:
+                    reset_rate_limit(email_key)
+                    login(request, user)
+                    next_url = request.POST.get('next', '')
+                    if next_url and url_has_allowed_host_and_scheme(
+                        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+                    ):
+                        return redirect(next_url)
+                    return redirect('index')
+                bump_rate_limit(email_key, 300)
+                bump_rate_limit(ip_key, 300)
+                err = 'Incorrect email or password.'
     return render(request, 'auth/login.html', {'error': err, 'next': request.GET.get('next', ''), 'email_val': request.POST.get('email', '')})
 
 
@@ -194,20 +201,26 @@ def register_view(request):
             form = RegisterForm(request.POST)
             if form.is_valid():
                 d = form.cleaned_data
-                User.objects.create_user(
-                    d['email'],
-                    d['password'],
-                    full_name=d['full_name'],
-                    barangay=d['barangay'],
-                    contact_number=d.get('contact_number', ''),
-                    role='Resident',
-                    consent_at=timezone.now(),
-                )  # BR-04
-                bump_rate_limit(ip_key, 600)
-                messages.success(request, 'Account created. Please log in.')
-                return redirect('login')
-            errs = flat(form.errors)
-            fe = field_error_map(form)
+                try:
+                    User.objects.create_user(
+                        d['email'],
+                        d['password'],
+                        full_name=d['full_name'],
+                        barangay=d['barangay'],
+                        contact_number=d.get('contact_number', ''),
+                        role='Resident',
+                        consent_at=timezone.now(),
+                    )  # BR-04
+                except IntegrityError:
+                    errs = ['Email: This email is already registered.']
+                    fe = {'email': ['This email is already registered.']}
+                else:
+                    bump_rate_limit(ip_key, 600)
+                    messages.success(request, 'Account created. Please log in.')
+                    return redirect('login')
+            else:
+                errs = flat(form.errors)
+                fe = field_error_map(form)
     return render(
         request,
         'auth/register.html',
@@ -223,11 +236,17 @@ def profile(request):
     if request.method == 'POST':
         form = ProfileForm(request.POST, instance=user)
         if form.is_valid():
-            form.save()
-            messages.success(request, 'Profile updated.')
-            return redirect('profile')
-        errs = flat(form.errors)
-        fe = field_error_map(form)
+            try:
+                form.save()
+            except IntegrityError:
+                errs = ['Email: This email is already registered.']
+                fe = {'email': ['This email is already registered.']}
+            else:
+                messages.success(request, 'Profile updated.')
+                return redirect('profile')
+        else:
+            errs = flat(form.errors)
+            fe = field_error_map(form)
     values = (
         request.POST
         if request.method == 'POST'
@@ -253,15 +272,18 @@ def change_password(request):
 
 
 def forgot(request):
-    sent = False
     if request.method == 'POST':
         ip_key = f'forgot_ip:{client_ip(request)}'
         if not is_rate_limited(ip_key, 10):
             bump_rate_limit(ip_key, 600)
-            form = PasswordResetForm({'email': request.POST.get('email', '')})
+            form = PasswordResetForm({'email': request.POST.get('email', '').strip()})
             if form.is_valid():
-                form.save(request=request, use_https=request.is_secure())
-        sent = True  # Same answer whether or not the account exists
+                try:
+                    form.save(request=request, use_https=request.is_secure())
+                except (OSError, smtplib.SMTPException):
+                    logger.exception('Password reset email delivery failed.')
+        return redirect(f"{reverse('forgot')}?sent=1")  # PRG + same answer whether or not account exists
+    sent = request.GET.get('sent') == '1'
     return render(request, 'auth/forgot.html', {'sent': sent})
 
 
@@ -313,7 +335,7 @@ def home(request):
             'qs': keep.urlencode(),
             'filtered': any(params.get(k) for k in filter_keys),
             'advanced_filtered': any(params.get(k) for k in ('category', 'date_from', 'date_to', 'mine')),
-            'map_points_json': json.dumps(map_points),
+            'map_points': map_points,
             'map_points_count': len(map_points),
         },
     )
@@ -543,6 +565,9 @@ def detail(request, pk):
         )
         for h in report.history.select_related('changed_by')
     ]
+    next_statuses = TRANS.get(report.status, [])
+    if user.is_staff_member:
+        next_statuses = [s for s in next_statuses if s not in ('Assigned', 'Rejected')]
     return render(
         request,
         'detail.html',
@@ -552,7 +577,7 @@ def detail(request, pk):
             'resolution_photos': resolution_photos,
             'history': history,
             'comments': report.comments.select_related('author'),
-            'nx': TRANS.get(report.status, []),
+            'nx': next_statuses,
             'depts': Department.objects.filter(barangay=report.barangay) if user.can_manage_reports else [],
             'staff_members': (
                 User.objects.filter(barangay=report.barangay, role='Staff', is_active=True)
@@ -567,6 +592,8 @@ def detail(request, pk):
 @require_POST
 def transition(request, pk):
     user = request.user
+    if request.POST.get('status') in ('Assigned', 'Rejected') and not user.can_manage_reports:
+        raise PermissionDenied
     with transaction.atomic():
         report = get_object_or_404(reports_for_user(user).select_for_update(of=('self',)), pk=pk)
         form = ReportTransitionForm(
@@ -650,16 +677,17 @@ def comment(request, pk):
         messages.error(request, ' '.join(flat(form.errors)))
     else:
         text = form.cleaned_data['comment']
-        Comment.objects.create(report=report, author=user, comment_text=text[:1000], is_official=user.is_official)
-        label = 'official update' if user.is_official else 'community update'
-        if report.reporter_id != user.id:
-            Notification.objects.create(
-                user=report.reporter, report=report, message=f'New {label} on "{report.title}".'
-            )
-        if report.assigned_to_id and report.assigned_to_id != user.id:
-            Notification.objects.create(
-                user=report.assigned_to, report=report, message=f'New {label} on "{report.title}".'
-            )
+        with transaction.atomic():
+            Comment.objects.create(report=report, author=user, comment_text=text[:1000], is_official=user.is_official)
+            label = 'official update' if user.is_official else 'community update'
+            if report.reporter_id != user.id:
+                Notification.objects.create(
+                    user=report.reporter, report=report, message=f'New {label} on "{report.title}".'
+                )
+            if report.assigned_to_id and report.assigned_to_id != user.id:
+                Notification.objects.create(
+                    user=report.assigned_to, report=report, message=f'New {label} on "{report.title}".'
+                )
         messages.success(request, 'Comment posted.')
     return redirect('detail', pk=pk)
 
@@ -683,10 +711,11 @@ def rate_report(request, pk):
 @role(False)
 @require_POST
 def delete_report(request, pk):
-    report = get_object_or_404(scope_reports(request.user), pk=pk)
-    if report.reporter_id != request.user.id or report.status != 'Pending':
-        raise PermissionDenied  # BR-18
-    report.delete()
+    with transaction.atomic():
+        report = get_object_or_404(scope_reports(request.user).select_for_update(of=('self',)), pk=pk)
+        if report.reporter_id != request.user.id or report.status != 'Pending':
+            raise PermissionDenied  # BR-18
+        report.delete()
     messages.success(request, 'Report deleted.')
     return redirect('app')
 
@@ -724,7 +753,7 @@ def bulletin(request):
 
     qs = Announcement.objects.filter(
         Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())
-    ).select_related('posted_by').order_by('-created_at')
+    ).select_related('posted_by', 'barangay').order_by('-created_at')
     if user.barangay_id:
         qs = qs.filter(barangay=user.barangay)
     show_all = request.GET.get('all') == '1'

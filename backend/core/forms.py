@@ -42,7 +42,7 @@ def validate_uploaded_photos(uploaded_files, existing_count=0, remove_count=0, m
                 img.verify()
                 fmt = (img.format or '').upper()
             f.seek(0)
-        except (UnidentifiedImageError, OSError, ValueError):
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
             raise forms.ValidationError('Photos must be valid JPG or PNG images.')
         if fmt not in ALLOWED_IMAGE_FORMATS:
             raise forms.ValidationError('Photos must be JPG or PNG, up to 5 MB each.')
@@ -240,6 +240,8 @@ class ReportTransitionForm(forms.Form):
 
         if not new_status:
             return cleaned
+        if new_status in ('Assigned', 'Rejected') and not self.user.can_manage_reports:
+            raise forms.ValidationError('Only barangay officials can assign or reject reports.')
         if new_status not in TRANS.get(self.report.status, []):
             raise forms.ValidationError(f'Cannot change {self.report.status} to {new_status}.')
         if new_status == 'Assigned':

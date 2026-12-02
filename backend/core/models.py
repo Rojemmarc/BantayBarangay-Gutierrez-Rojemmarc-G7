@@ -1,5 +1,6 @@
 """Core domain models and database integrity rules for BantayBarangay."""
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
+from django.core.validators import MaxValueValidator, MinLengthValidator, MinValueValidator
 from django.db import models, transaction
 from django.db.models import Q
 from django.db.models.signals import post_delete
@@ -127,16 +128,28 @@ class Report(models.Model):
     category = models.ForeignKey(Category, on_delete=models.PROTECT)
     department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.SET_NULL)
     assigned_to = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='assigned')
-    title = models.CharField(max_length=150)
-    description = models.TextField()
-    latitude = models.DecimalField(max_digits=9, decimal_places=6)
-    longitude = models.DecimalField(max_digits=9, decimal_places=6)
+    title = models.CharField(max_length=150, validators=[MinLengthValidator(3)])
+    description = models.TextField(validators=[MinLengthValidator(20)])
+    latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        validators=[MinValueValidator(-90), MaxValueValidator(90)],
+    )
+    longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        validators=[MinValueValidator(-180), MaxValueValidator(180)],
+    )
     location_note = models.CharField(max_length=255, blank=True)
     status = models.CharField(max_length=20, choices=make_choices(STATUSES), default='Pending')
     priority = models.CharField(max_length=10, choices=make_choices(PRIORITIES), default='Normal')
     is_emergency = models.BooleanField(default=False)
     is_suspicious_activity = models.BooleanField(default=False)
-    quality_rating = models.SmallIntegerField(null=True, blank=True)
+    quality_rating = models.SmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(5)],
+    )
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
@@ -199,8 +212,8 @@ class Report(models.Model):
 class ReportPhoto(models.Model):
     report = models.ForeignKey(Report, on_delete=models.CASCADE, related_name='photos')
     image = models.ImageField(upload_to='reports/%Y/%m/')
-    file_type = models.CharField(max_length=10)
-    file_size_kb = models.IntegerField()
+    file_type = models.CharField(max_length=10, choices=[('JPEG', 'JPEG'), ('PNG', 'PNG')])
+    file_size_kb = models.IntegerField(validators=[MinValueValidator(1), MaxValueValidator(5120)])
     is_resolution_proof = models.BooleanField(default=False)
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
@@ -230,8 +243,8 @@ def delete_report_photo_file(sender, instance, **kwargs):
 class StatusHistory(models.Model):
     report = models.ForeignKey(Report, on_delete=models.CASCADE, related_name='history')
     changed_by = models.ForeignKey(User, on_delete=models.PROTECT)
-    old_status = models.CharField(max_length=20, null=True, blank=True)
-    new_status = models.CharField(max_length=20)
+    old_status = models.CharField(max_length=20, choices=make_choices(STATUSES), null=True, blank=True)
+    new_status = models.CharField(max_length=20, choices=make_choices(STATUSES))
     changed_at = models.DateTimeField(auto_now_add=True)
 
 
@@ -246,8 +259,8 @@ class Comment(models.Model):
 class Announcement(models.Model):
     barangay = models.ForeignKey(Barangay, on_delete=models.CASCADE)
     posted_by = models.ForeignKey(User, on_delete=models.PROTECT)
-    title = models.CharField(max_length=150)
-    body = models.TextField()
+    title = models.CharField(max_length=150, validators=[MinLengthValidator(3)])
+    body = models.TextField(validators=[MinLengthValidator(5)])
     type = models.CharField(max_length=15, choices=make_choices(ANNOUNCEMENT_TYPES))
     event_date = models.DateField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
