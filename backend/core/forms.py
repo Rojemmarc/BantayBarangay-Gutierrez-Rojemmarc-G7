@@ -240,6 +240,8 @@ class ReportTransitionForm(forms.Form):
 
         if not new_status:
             return cleaned
+        if new_status in ('Assigned', 'Rejected') and not self.user.can_manage_reports:
+            raise forms.ValidationError('Only barangay officials can assign or reject reports.')
         if new_status not in TRANS.get(self.report.status, []):
             raise forms.ValidationError(f'Cannot change {self.report.status} to {new_status}.')
         if new_status == 'Assigned':

@@ -16,7 +16,7 @@ for _env_path in (BASE_DIR / '.env', BASE_DIR.parent / '.env'):
 
 env = os.environ.get
 
-DEBUG = env('DEBUG', '0') == '1'
+DEBUG = env('DEBUG', '0').strip().lower() in ('1', 'true', 'yes', 'on')
 SECRET_KEY = env('SECRET_KEY')
 if not SECRET_KEY:
     if not DEBUG:

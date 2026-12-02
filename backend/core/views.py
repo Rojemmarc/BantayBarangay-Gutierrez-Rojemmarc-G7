@@ -159,6 +159,9 @@ class ReportViewSet(ViewSet):
     @action(detail=True,methods=['post'],permission_classes=[IsOfficial])
     def transition(s,r,pk=None):
         u=r.user
+        new_status=r.data.get('status')
+        if new_status in ('Assigned','Rejected') and not u.can_manage_reports:
+            raise PermissionDenied('Only barangay officials can assign or reject reports.')
         with transaction.atomic():
             rep=get_object_or_404(reports_for(u).select_for_update(of=('self',)),pk=pk)  # row lock: no double transitions
             dept_raw=r.data.get('department')
@@ -228,6 +231,7 @@ def announcements(r):
 @permission_classes([IsBarangayManager])
 def announcement_delete(r,pk): get_object_or_404(Announcement,pk=pk,barangay=r.user.barangay).delete();return Response(status=204)
 @api_view(['GET','POST'])
+@permission_classes([IsNotLGU])
 def notifications(r):
     q=r.user.notifications.order_by('-created_at')
     if r.method=='POST': q.filter(is_read=False).update(is_read=True);return Response(status=204)

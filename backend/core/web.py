@@ -1,7 +1,6 @@
 """Server-rendered pages for BantayBarangay. Domain rules live in models.py, forms.py, and services.py."""
 import csv
 import datetime
-import json
 import logging
 import mimetypes
 import smtplib
@@ -336,7 +335,7 @@ def home(request):
             'qs': keep.urlencode(),
             'filtered': any(params.get(k) for k in filter_keys),
             'advanced_filtered': any(params.get(k) for k in ('category', 'date_from', 'date_to', 'mine')),
-            'map_points_json': json.dumps(map_points),
+            'map_points': map_points,
             'map_points_count': len(map_points),
         },
     )
@@ -566,6 +565,9 @@ def detail(request, pk):
         )
         for h in report.history.select_related('changed_by')
     ]
+    next_statuses = TRANS.get(report.status, [])
+    if user.is_staff_member:
+        next_statuses = [s for s in next_statuses if s not in ('Assigned', 'Rejected')]
     return render(
         request,
         'detail.html',
@@ -575,7 +577,7 @@ def detail(request, pk):
             'resolution_photos': resolution_photos,
             'history': history,
             'comments': report.comments.select_related('author'),
-            'nx': TRANS.get(report.status, []),
+            'nx': next_statuses,
             'depts': Department.objects.filter(barangay=report.barangay) if user.can_manage_reports else [],
             'staff_members': (
                 User.objects.filter(barangay=report.barangay, role='Staff', is_active=True)
@@ -590,6 +592,8 @@ def detail(request, pk):
 @require_POST
 def transition(request, pk):
     user = request.user
+    if request.POST.get('status') in ('Assigned', 'Rejected') and not user.can_manage_reports:
+        raise PermissionDenied
     with transaction.atomic():
         report = get_object_or_404(reports_for_user(user).select_for_update(of=('self',)), pk=pk)
         form = ReportTransitionForm(
