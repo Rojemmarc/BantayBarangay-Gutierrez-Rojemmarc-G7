@@ -677,16 +677,17 @@ def comment(request, pk):
         messages.error(request, ' '.join(flat(form.errors)))
     else:
         text = form.cleaned_data['comment']
-        Comment.objects.create(report=report, author=user, comment_text=text[:1000], is_official=user.is_official)
-        label = 'official update' if user.is_official else 'community update'
-        if report.reporter_id != user.id:
-            Notification.objects.create(
-                user=report.reporter, report=report, message=f'New {label} on "{report.title}".'
-            )
-        if report.assigned_to_id and report.assigned_to_id != user.id:
-            Notification.objects.create(
-                user=report.assigned_to, report=report, message=f'New {label} on "{report.title}".'
-            )
+        with transaction.atomic():
+            Comment.objects.create(report=report, author=user, comment_text=text[:1000], is_official=user.is_official)
+            label = 'official update' if user.is_official else 'community update'
+            if report.reporter_id != user.id:
+                Notification.objects.create(
+                    user=report.reporter, report=report, message=f'New {label} on "{report.title}".'
+                )
+            if report.assigned_to_id and report.assigned_to_id != user.id:
+                Notification.objects.create(
+                    user=report.assigned_to, report=report, message=f'New {label} on "{report.title}".'
+                )
         messages.success(request, 'Comment posted.')
     return redirect('detail', pk=pk)
 
@@ -710,10 +711,11 @@ def rate_report(request, pk):
 @role(False)
 @require_POST
 def delete_report(request, pk):
-    report = get_object_or_404(scope_reports(request.user), pk=pk)
-    if report.reporter_id != request.user.id or report.status != 'Pending':
-        raise PermissionDenied  # BR-18
-    report.delete()
+    with transaction.atomic():
+        report = get_object_or_404(scope_reports(request.user).select_for_update(of=('self',)), pk=pk)
+        if report.reporter_id != request.user.id or report.status != 'Pending':
+            raise PermissionDenied  # BR-18
+        report.delete()
     messages.success(request, 'Report deleted.')
     return redirect('app')
 
@@ -751,7 +753,7 @@ def bulletin(request):
 
     qs = Announcement.objects.filter(
         Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())
-    ).select_related('posted_by').order_by('-created_at')
+    ).select_related('posted_by', 'barangay').order_by('-created_at')
     if user.barangay_id:
         qs = qs.filter(barangay=user.barangay)
     show_all = request.GET.get('all') == '1'

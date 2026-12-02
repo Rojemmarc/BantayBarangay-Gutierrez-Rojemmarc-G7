@@ -153,9 +153,11 @@ class ReportViewSet(ViewSet):
         return Response(rep_out(rep,u,True),status=201)
     def destroy(s,r,pk=None):
         if not r.user.is_reporter: raise PermissionDenied('Only residents and volunteers can delete reports.')
-        rep=get_object_or_404(reports_for(r.user),pk=pk)
-        if rep.reporter_id!=r.user.id or rep.status!='Pending': raise PermissionDenied('Only your own Pending reports can be deleted.')  # BR-18
-        rep.delete();return Response(status=204)
+        with transaction.atomic():
+            rep=get_object_or_404(reports_for(r.user).select_for_update(of=('self',)),pk=pk)
+            if rep.reporter_id!=r.user.id or rep.status!='Pending': raise PermissionDenied('Only your own Pending reports can be deleted.')  # BR-18
+            rep.delete()
+        return Response(status=204)
     @action(detail=True,methods=['post'],permission_classes=[IsOfficial])
     def transition(s,r,pk=None):
         u=r.user
@@ -187,10 +189,11 @@ class ReportViewSet(ViewSet):
         rep=get_object_or_404(reports_for(u),pk=pk);t=str(r.data.get('text','')).strip()
         if len(t)<2: raise ValidationError('Write a comment.')
         if u.role=='Volunteer' and rep.status not in ['Pending','Assigned','In Progress']: raise ValidationError('Community updates can only be added to active reports.')
-        Comment.objects.create(report=rep,author=u,comment_text=t[:1000],is_official=u.is_official)
-        label='official update' if u.is_official else 'community update'
-        if rep.reporter_id!=u.id: Notification.objects.create(user=rep.reporter,report=rep,message=f'New {label} on "{rep.title}".')
-        if rep.assigned_to_id and rep.assigned_to_id!=u.id: Notification.objects.create(user=rep.assigned_to,report=rep,message=f'New {label} on "{rep.title}".')
+        with transaction.atomic():
+            Comment.objects.create(report=rep,author=u,comment_text=t[:1000],is_official=u.is_official)
+            label='official update' if u.is_official else 'community update'
+            if rep.reporter_id!=u.id: Notification.objects.create(user=rep.reporter,report=rep,message=f'New {label} on "{rep.title}".')
+            if rep.assigned_to_id and rep.assigned_to_id!=u.id: Notification.objects.create(user=rep.assigned_to,report=rep,message=f'New {label} on "{rep.title}".')
         return Response(rep_out(rep,r.user,True))
     @action(detail=True,methods=['post'],permission_classes=[IsBarangayManager])
     def rate(s,r,pk=None):
