@@ -120,13 +120,24 @@ All demo accounts belong to **Tisa, Cebu City** and use password **`DemoPass#202
 
 ### 5. Run automated tests & CI
 
+From the `backend/` directory (with your virtual environment active):
+
 ```powershell
 cd backend
 $env:DEBUG="1"
 .\venv\Scripts\python.exe manage.py test
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) automatically runs `manage.py check`, `makemigrations --check --dry-run`, `migrate`, `createcachetable`, and all **56 automated tests** against **PostgreSQL 16** on every push and Pull Request.
+Run verbose output or only the PD3 hardening suite:
+
+```powershell
+cd backend
+$env:DEBUG="1"
+.\venv\Scripts\python.exe manage.py test -v 2
+.\venv\Scripts\python.exe manage.py test core.tests_hardening -v 2
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) automatically runs `manage.py check`, `makemigrations --check --dry-run`, `migrate`, `createcachetable`, and all **71 automated tests** against **PostgreSQL 16** on every push and Pull Request.
 
 ## Key Project Structure
 
@@ -140,18 +151,23 @@ backend/
     forms.py       RegisterForm, ProfileForm, ReportForm, ReportTransitionForm, ReportReassignForm, ReportCommentForm, ReportRatingForm, AnnouncementForm
     web.py         Server-rendered views, role access controls, CSV exports, pagination
     web_urls.py    URL routes for landing, auth, dashboards, profile, password, reports, bulletin, exports
-    migrations/    Schema and seed migrations (0001–0005)
+    migrations/    Schema, seed, and validator migrations (0001–0006)
     management/    seed.py command for reference & demo data
-    tests*.py      56 automated tests (API, Web CRUD, Seeding, Security, UX & Skeleton Loading)
-  templates/       base.html, landing.html, home.html, new_report.html, edit_report.html, detail.html, profile.html, change_password.html, lgu_dashboard.html, alerts.html, bulletin.html, edit_announcement.html, auth/, partials/
+    tests*.py      71 automated tests (API, Web CRUD, Seeding, Security, UX & PD3 Hardening)
+  templates/       base.html, landing.html, home.html, new_report.html, edit_report.html, detail.html, profile.html, change_password.html, lgu_dashboard.html, alerts.html, bulletin.html, edit_announcement.html, 400/403/404/500.html, auth/, partials/
   static/          css/app.css, js/app.js, js/theme.js, manifest.json, img/, vendor/leaflet/
 docs/
   BantayBarangay-Gutierrez-Rojemmarc-G7-PD2.pdf   Project Development 2 completion report
+  BantayBarangay-Gutierrez-Rojemmarc-G7-PD3.pdf   Project Development 3 hardening report
   BantayBarangay-Updates-Documentation.pdf        Backend, Frontend UX, Landing Page & CI updates documentation
 ```
 
 ## Git Branching Strategy
 
-- `main`: stable release branch only (updated via Pull Requests).
+- `main`: stable release branch only (updated via Pull Requests from `develop`).
 - `develop`: integration branch created from `main`.
-- `feature/<feature-name>`: dedicated feature branches (`feature/incident-reporting-crud`, `feature/role-workflow-and-seeding`, `feature/pd2-completion-report`, `feature/clean-brand-logo`, `feature/pro-backend-and-ux-standards`).
+- Work branches created from `develop`:
+  - `fix/<issue>`: bug fixes (e.g., `fix/iss-01-offline-map-tiles`, `fix/iss-02-smtp-email-config`)
+  - `hardening/<area>`: hardening work (e.g., `hardening/validation-and-error-handling`, `hardening/access-control`, `hardening/data-integrity`)
+  - `test/<area>`: automated tests (e.g., `test/core-feature-tests`)
+  - `docs/<area>`: documentation reports (e.g., `docs/pd3-hardening-report`)

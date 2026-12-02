@@ -2,7 +2,7 @@ name: Django CI (PostgreSQL)
 
 on:
   push:
-    branches: [main, develop, 'feature/**']
+    branches: [main, develop, 'feature/**', 'fix/**', 'hardening/**', 'test/**', 'docs/**']
   pull_request:
     branches: [main, develop]
 

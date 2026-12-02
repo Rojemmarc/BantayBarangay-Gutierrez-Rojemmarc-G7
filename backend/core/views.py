@@ -119,6 +119,7 @@ def scope(u): return scope_reports(u)
 def reports_for(u): return reports_for_user(u)
 
 class ReportViewSet(ViewSet):
+    lookup_value_regex=r'\d+'
     parser_classes=[MultiPartParser,FormParser,JSONParser]
     def list(s,r):
         q=reports_for(r.user);p=r.query_params
@@ -152,15 +153,25 @@ class ReportViewSet(ViewSet):
         return Response(rep_out(rep,u,True),status=201)
     def destroy(s,r,pk=None):
         if not r.user.is_reporter: raise PermissionDenied('Only residents and volunteers can delete reports.')
-        rep=get_object_or_404(reports_for(r.user),pk=pk)
-        if rep.reporter_id!=r.user.id or rep.status!='Pending': raise PermissionDenied('Only your own Pending reports can be deleted.')  # BR-18
-        rep.delete();return Response(status=204)
+        with transaction.atomic():
+            rep=get_object_or_404(reports_for(r.user).select_for_update(of=('self',)),pk=pk)
+            if rep.reporter_id!=r.user.id or rep.status!='Pending': raise PermissionDenied('Only your own Pending reports can be deleted.')  # BR-18
+            rep.delete()
+        return Response(status=204)
     @action(detail=True,methods=['post'],permission_classes=[IsOfficial])
     def transition(s,r,pk=None):
         u=r.user
+        new_status=r.data.get('status')
+        if new_status in ('Assigned','Rejected') and not u.can_manage_reports:
+            raise PermissionDenied('Only barangay officials can assign or reject reports.')
         with transaction.atomic():
             rep=get_object_or_404(reports_for(u).select_for_update(of=('self',)),pk=pk)  # row lock: no double transitions
-            dept=get_object_or_404(Department,pk=r.data['department'],barangay=rep.barangay) if r.data.get('department') else None
+            dept_raw=r.data.get('department')
+            if dept_raw not in (None,''):
+                if not str(dept_raw).isdigit(): raise ValidationError('Select a valid department.')
+                dept=get_object_or_404(Department,pk=int(dept_raw),barangay=rep.barangay)
+            else:
+                dept=None
             assignee=None
             if u.can_manage_reports and r.data.get('status')=='Assigned':
                 assignee_id=str(r.data.get('assigned_to',''))
@@ -178,10 +189,11 @@ class ReportViewSet(ViewSet):
         rep=get_object_or_404(reports_for(u),pk=pk);t=str(r.data.get('text','')).strip()
         if len(t)<2: raise ValidationError('Write a comment.')
         if u.role=='Volunteer' and rep.status not in ['Pending','Assigned','In Progress']: raise ValidationError('Community updates can only be added to active reports.')
-        Comment.objects.create(report=rep,author=u,comment_text=t[:1000],is_official=u.is_official)
-        label='official update' if u.is_official else 'community update'
-        if rep.reporter_id!=u.id: Notification.objects.create(user=rep.reporter,report=rep,message=f'New {label} on "{rep.title}".')
-        if rep.assigned_to_id and rep.assigned_to_id!=u.id: Notification.objects.create(user=rep.assigned_to,report=rep,message=f'New {label} on "{rep.title}".')
+        with transaction.atomic():
+            Comment.objects.create(report=rep,author=u,comment_text=t[:1000],is_official=u.is_official)
+            label='official update' if u.is_official else 'community update'
+            if rep.reporter_id!=u.id: Notification.objects.create(user=rep.reporter,report=rep,message=f'New {label} on "{rep.title}".')
+            if rep.assigned_to_id and rep.assigned_to_id!=u.id: Notification.objects.create(user=rep.assigned_to,report=rep,message=f'New {label} on "{rep.title}".')
         return Response(rep_out(rep,r.user,True))
     @action(detail=True,methods=['post'],permission_classes=[IsBarangayManager])
     def rate(s,r,pk=None):
@@ -222,6 +234,7 @@ def announcements(r):
 @permission_classes([IsBarangayManager])
 def announcement_delete(r,pk): get_object_or_404(Announcement,pk=pk,barangay=r.user.barangay).delete();return Response(status=204)
 @api_view(['GET','POST'])
+@permission_classes([IsNotLGU])
 def notifications(r):
     q=r.user.notifications.order_by('-created_at')
     if r.method=='POST': q.filter(is_read=False).update(is_read=True);return Response(status=204)
