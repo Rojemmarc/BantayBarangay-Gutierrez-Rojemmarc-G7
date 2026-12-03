@@ -2,6 +2,39 @@
 
 **BantayBarangay** is a barangay-level community concern and incident reporting platform built with Django, Django Templates, Leaflet maps, and PostgreSQL/Supabase. It connects residents, community volunteers, barangay officials, assigned field staff, and LGU analysts through a responsive public landing page, role-based workspaces, and an auditable report resolution workflow.
 
+## Live Deployment
+
+- **Deployment Link (HTTPS):** https://bantaybarangay-ed90.onrender.com/
+- **GitHub Repository:** https://github.com/Rojemmarc/BantayBarangay-Gutierrez-Rojemmarc-G7
+- **Health Check:** https://bantaybarangay-ed90.onrender.com/healthz
+- **Hosting Stack:** Render (Docker Web Service, Singapore) + Supabase (Managed PostgreSQL via IPv4 Pooler, SSL) + Gunicorn + WhiteNoise (`DEBUG=False`)
+
+### Live Test Accounts (One per Role — Test Passwords Only)
+
+All test accounts belong to **Barangay Tisa, Cebu City** and use the test password **`DemoPass#2026x`** (seeded via `python manage.py seed --demo` with sample Pending, Assigned, and Resolved reports plus a community advisory):
+
+| Role | Email | Test Password | Dashboard Route |
+|---|---|---|---|
+| Resident | `resident@demo.ph` | `DemoPass#2026x` | `/app/` |
+| Volunteer | `volunteer@demo.ph` | `DemoPass#2026x` | `/app/` |
+| Official | `official@demo.ph` | `DemoPass#2026x` | `/official/` |
+| Staff | `staff@demo.ph` | `DemoPass#2026x` | `/official/` |
+| LGU | `lgu@demo.ph` | `DemoPass#2026x` | `/lgu/` |
+
+### Deployment Steps Followed
+
+1. **Provisioned Hosted PostgreSQL (Supabase):**
+   - Created a free Supabase organization and project (`bantaybarangay-db`, Southeast Asia / Singapore region).
+   - Opened **Connect → Direct (Connection string) → Session pooler (URI)** to obtain the IPv4-compatible PostgreSQL connection string (`pooler.supabase.com`) and substituted the database password.
+2. **Hardened Production Settings (`deploy/production-settings` → `develop` → `main`):**
+   - Verified `DEBUG = False`, `SECRET_KEY` and `DATABASE_URL` loaded strictly from environment variables, `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` auto-populated from `RENDER_EXTERNAL_HOSTNAME`, automatic `sslmode=require` for Supabase hosts, and `HealthMiddleware` placed first in `MIDDLEWARE` for `/healthz`.
+   - Verified `Dockerfile` runs `collectstatic --noinput` at build time (WhiteNoise `CompressedStaticFilesStorage`), applies `migrate --noinput` and `createcachetable` on startup, runs idempotent `seed --demo` when `SEED_DEMO=1`, and launches `gunicorn bantay.wsgi -b 0.0.0.0:${PORT:-8000}`.
+3. **Deployed Docker Web Service on Render:**
+   - Connected the GitHub repository (`main` branch) to Render's Docker Web Service (Singapore region) with Health Check Path `/healthz`.
+   - Configured Render Environment Variables (`DEBUG=0`, generated `SECRET_KEY`, `DATABASE_URL=<Supabase Pooler URI>`, `DB_SSL=1`, `SSL_REDIRECT=1`, `SEED_DEMO=1`) and ran **Manual Deploy → Clear build cache & deploy**.
+4. **Verified Live Production Site:**
+   - Confirmed HTTPS access at https://bantaybarangay-ed90.onrender.com/, `200 OK` on `/healthz`, WhiteNoise static assets (`/static/css/app.css`), custom branded `404` page on invalid URLs, and login across all 5 seeded role accounts.
+
 ## Highlights & Latest Upgrades
 
 ### Backend Architecture, Security & Workflows
@@ -137,7 +170,7 @@ $env:DEBUG="1"
 .\venv\Scripts\python.exe manage.py test core.tests_hardening -v 2
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) automatically runs `manage.py check`, `makemigrations --check --dry-run`, `migrate`, `createcachetable`, and all **71 automated tests** against **PostgreSQL 16** on every push and Pull Request.
+GitHub Actions (`.github/workflows/ci.yml`) automatically runs `manage.py check`, `makemigrations --check --dry-run`, `migrate`, `createcachetable`, and all **75 automated tests** against **PostgreSQL 16** on every push and Pull Request.
 
 ## Key Project Structure
 
@@ -153,10 +186,11 @@ backend/
     web_urls.py    URL routes for landing, auth, dashboards, profile, password, reports, bulletin, exports
     migrations/    Schema, seed, and validator migrations (0001–0006)
     management/    seed.py command for reference & demo data
-    tests*.py      71 automated tests (API, Web CRUD, Seeding, Security, UX & PD3 Hardening)
+    tests*.py      75 automated tests (API, Web CRUD, Seeding, Security, UX, PD3 Hardening & Production Readiness)
   templates/       base.html, landing.html, home.html, new_report.html, edit_report.html, detail.html, profile.html, change_password.html, lgu_dashboard.html, alerts.html, bulletin.html, edit_announcement.html, 400/403/404/500.html, auth/, partials/
   static/          css/app.css, js/app.js, js/theme.js, manifest.json, img/, vendor/leaflet/
 docs/
+  BantayBarangay-Gutierrez-Rojemmarc-G7-SRS.pdf   Final Software Requirements Specification (As-Built & Deployed)
   BantayBarangay-Gutierrez-Rojemmarc-G7-PD2.pdf   Project Development 2 completion report
   BantayBarangay-Gutierrez-Rojemmarc-G7-PD3.pdf   Project Development 3 hardening report
   BantayBarangay-Updates-Documentation.pdf        Backend, Frontend UX, Landing Page & CI updates documentation
@@ -167,6 +201,7 @@ docs/
 - `main`: stable release branch only (updated via Pull Requests from `develop`).
 - `develop`: integration branch created from `main`.
 - Work branches created from `develop`:
+  - `deploy/<task>`: deployment & final documentation work (e.g., `deploy/production-settings`, `deploy/final-srs-and-readme`)
   - `fix/<issue>`: bug fixes (e.g., `fix/iss-01-offline-map-tiles`, `fix/iss-02-smtp-email-config`)
   - `hardening/<area>`: hardening work (e.g., `hardening/validation-and-error-handling`, `hardening/access-control`, `hardening/data-integrity`)
   - `test/<area>`: automated tests (e.g., `test/core-feature-tests`)
