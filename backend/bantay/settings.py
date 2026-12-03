@@ -30,10 +30,14 @@ CSRF_TRUSTED_ORIGINS = [
     if o.strip()
 ]
 
-RENDER_EXTERNAL_HOSTNAME = env('RENDER_EXTERNAL_HOSTNAME')
-if RENDER_EXTERNAL_HOSTNAME:
-    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
-    CSRF_TRUSTED_ORIGINS.append(f'https://{RENDER_EXTERNAL_HOSTNAME}')
+for _host_var in ('RENDER_EXTERNAL_HOSTNAME', 'RAILWAY_PUBLIC_DOMAIN', 'KOYEB_PUBLIC_DOMAIN'):
+    _platform_host = env(_host_var, '').strip()
+    if _platform_host:
+        if _platform_host not in ALLOWED_HOSTS:
+            ALLOWED_HOSTS.append(_platform_host)
+        _origin = f'https://{_platform_host}'
+        if _origin not in CSRF_TRUSTED_ORIGINS:
+            CSRF_TRUSTED_ORIGINS.append(_origin)
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -47,6 +51,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'core.middleware.HealthMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -57,7 +62,6 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'core.middleware.CSPMiddleware',
-    'core.middleware.HealthMiddleware',
 ]
 
 ROOT_URLCONF = 'bantay.urls'
@@ -80,15 +84,21 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'bantay.wsgi.application'
 
+_database_url = env('DATABASE_URL', '')
+_is_pgbouncer_pooler = ':6543/' in _database_url or env('DB_DISABLE_SERVER_SIDE_CURSORS', '0') == '1'
 DATABASES = {
     'default': dj_database_url.config(
         default=f'sqlite:///{BASE_DIR / "db.sqlite3"}',
-        conn_max_age=600,
+        conn_max_age=0 if _is_pgbouncer_pooler else 600,
         conn_health_checks=True,
     )
 }
-if env('DB_SSL') == '1' and DATABASES['default']['ENGINE'].endswith('postgresql'):
-    DATABASES['default'].setdefault('OPTIONS', {})['sslmode'] = 'require'
+if DATABASES['default']['ENGINE'].endswith('postgresql'):
+    if _is_pgbouncer_pooler:
+        DATABASES['default']['DISABLE_SERVER_SIDE_CURSORS'] = True
+    _db_host = str(DATABASES['default'].get('HOST', '')).lower()
+    if env('DB_SSL') == '1' or _db_host.endswith('.supabase.com') or _db_host.endswith('.supabase.co'):
+        DATABASES['default'].setdefault('OPTIONS', {})['sslmode'] = 'require'
 
 CACHES = {
     'default': {
